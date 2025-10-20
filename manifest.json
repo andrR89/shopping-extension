@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Shopping Music Player",
-      "version": "1.9.7",
+      "version": "1.9.8",
   "description": "Toca música automaticamente quando você visita sites de compras",
   "permissions": [
     "activeTab",
@@ -48,10 +48,10 @@
     "default_title": "Shopping Music Player"
   },
   "icons": {
-    "16": "icons/icon16.svg",
-    "32": "icons/icon32.svg",
-    "48": "icons/icon48.svg",
-    "128": "icons/icon128.svg"
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
   },
   "web_accessible_resources": [
     {

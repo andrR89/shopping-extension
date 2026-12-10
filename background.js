@@ -1,181 +1,108 @@
-// Background Script - Gerencia o estado global da música
-class MusicManager {
-    constructor() {
-        this.activeTabId = null;
-        this.currentDomain = null;
-        this.musicState = {
-            isPlaying: false,
-            currentTime: 0,
-            volume: 0.3,
-            domain: null
-        };
-        
-        this.setupListeners();
-    }
+import { loadSettings } from './settings.js';
+import { findDomain } from './stores.js';
 
-    setupListeners() {
-        // Monitora mudanças de abas
-        chrome.tabs.onActivated.addListener((activeInfo) => {
-            this.handleTabChange(activeInfo.tabId);
-        });
+const playerPage = 'player.html';
+let stores;
+let commands = Promise.resolve();
 
-        // Monitora atualizações de abas (mudanças de URL)
-        chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
-            if (changeInfo.status === 'complete' && tab.url) {
-                this.handleTabUpdate(tabId, tab.url);
-            }
-        });
-
-        // Escuta mensagens dos content scripts
-        chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
-            this.handleMessage(request, sender, sendResponse);
-            return true; // Mantém o canal de resposta aberto
-        });
-
-        // Monitora quando abas são fechadas
-        chrome.tabs.onRemoved.addListener((tabId) => {
-            if (tabId === this.activeTabId) {
-                this.stopMusic();
-            }
-        });
-    }
-
-    async handleTabChange(tabId) {
-        try {
-            const tab = await chrome.tabs.get(tabId);
-            if (tab.url) {
-                this.handleTabUpdate(tabId, tab.url);
-            }
-        } catch (error) {
-            console.log('Erro ao obter informações da aba:', error);
-        }
-    }
-
-    handleTabUpdate(tabId, url) {
-        try {
-            const newDomain = new URL(url).hostname;
-            const isShoppingSite = this.isShoppingSite(newDomain);
-
-            if (isShoppingSite) {
-                if (newDomain === this.currentDomain) {
-                    // Mesma loja, continua música
-                    this.sendToTab(tabId, {
-                        action: 'restoreMusic',
-                        musicState: this.musicState
-                    });
-                } else {
-                    // Nova loja, para música anterior e inicia nova
-                    this.stopMusic();
-                    this.currentDomain = newDomain;
-                    this.activeTabId = tabId;
-                    this.sendToTab(tabId, {
-                        action: 'startNewMusic',
-                        domain: newDomain
-                    });
-                }
-            } else {
-                // Não é site de compras, para música
-                if (this.musicState.isPlaying) {
-                    this.stopMusic();
-                }
-            }
-        } catch (error) {
-            console.log('Erro ao processar mudança de aba:', error);
-        }
-    }
-
-    handleMessage(request, sender, sendResponse) {
-        console.log('📨 Background recebeu mensagem:', request.action, 'de tab:', sender.tab?.id);
-        
-        switch (request.action) {
-            case 'musicStarted':
-                // Para música em outras abas do mesmo domínio antes de iniciar nova
-                if (this.activeTabId && this.activeTabId !== sender.tab.id) {
-                    console.log('🛑 Parando música em aba anterior:', this.activeTabId);
-                    this.sendToTab(this.activeTabId, { action: 'stopMusic' });
-                }
-                
-                this.musicState = {
-                    isPlaying: true,
-                    currentTime: request.currentTime || 0,
-                    volume: request.volume || 0.3,
-                    domain: request.domain
-                };
-                this.currentDomain = request.domain;
-                this.activeTabId = sender.tab.id;
-                console.log('🎵 Música iniciada em aba:', sender.tab.id);
-                sendResponse({ status: 'ok' });
-                break;
-
-            case 'musicStopped':
-                if (sender.tab.id === this.activeTabId) {
-                    this.musicState.isPlaying = false;
-                    console.log('🛑 Música parada em aba ativa:', sender.tab.id);
-                }
-                sendResponse({ status: 'ok' });
-                break;
-
-            case 'updateMusicState':
-                if (sender.tab.id === this.activeTabId) {
-                    this.musicState = { ...this.musicState, ...request.state };
-                }
-                sendResponse({ status: 'ok' });
-                break;
-
-            case 'getMusicState':
-                const shouldRestore = this.musicState.domain === new URL(sender.tab.url).hostname && 
-                                    this.musicState.isPlaying &&
-                                    this.activeTabId !== sender.tab.id;
-                
-                if (shouldRestore) {
-                    console.log('🔄 Restaurando estado para nova aba:', sender.tab.id);
-                }
-                
-                sendResponse({ 
-                    musicState: shouldRestore ? this.musicState : null 
-                });
-                break;
-
-            case 'getCurrentTab':
-                // Retorna ID da aba atual
-                sendResponse({ 
-                    status: 'ok', 
-                    tabId: sender.tab?.id || null 
-                });
-                break;
-
-            default:
-                sendResponse({ status: 'unknown_action' });
-        }
-    }
-
-    stopMusic() {
-        if (this.activeTabId && this.musicState.isPlaying) {
-            this.sendToTab(this.activeTabId, { action: 'stopMusic' });
-        }
-        this.musicState.isPlaying = false;
-        this.currentDomain = null;
-        this.activeTabId = null;
-    }
-
-    sendToTab(tabId, message) {
-        chrome.tabs.sendMessage(tabId, message).catch(() => {
-            // Ignora erros se a aba não tiver content script
-        });
-    }
-
-    isShoppingSite(hostname) {
-        const shoppingSites = [
-            'mercadolivre.com.br', 'mercadolibre.com', 'amazon.com', 'amazon.com.br',
-            'ebay.com', 'aliexpress.com', 'shopee.com.br', 'americanas.com.br',
-            'submarino.com.br', 'casasbahia.com.br', 'magazineluiza.com.br'
-        ];
-
-        return shoppingSites.some(site => 
-            hostname.includes(site) || hostname.endsWith(site)
-        );
-    }
+function run(task) {
+  const next = commands.then(task, task);
+  commands = next.catch(() => {});
+  return next;
 }
 
-// Inicializa o gerenciador
-new MusicManager();
+async function shoppingDomain(address) {
+  stores ??= fetch(chrome.runtime.getURL('data/lojas.json'))
+    .then((response) => response.json())
+    .then((domains) => new Set(domains))
+    .catch((error) => {
+      stores = undefined;
+      throw error;
+    });
+
+  return findDomain(address, await stores);
+}
+
+async function hasPlayer() {
+  const contexts = await chrome.runtime.getContexts({
+    contextTypes: ['OFFSCREEN_DOCUMENT'],
+    documentUrls: [chrome.runtime.getURL(playerPage)],
+  });
+  return contexts.length > 0;
+}
+
+async function openPlayer() {
+  if (await hasPlayer()) return;
+  await chrome.offscreen.createDocument({
+    url: playerPage,
+    reasons: ['AUDIO_PLAYBACK'],
+    justification: 'Tocar as faixas locais em um único player enquanto a aba ativa for uma loja.',
+  });
+}
+
+function player(action, data = {}) {
+  return chrome.runtime.sendMessage({ target: 'player', action, ...data });
+}
+
+async function updateBadge(enabled, state) {
+  await chrome.action.setBadgeText({ text: enabled && state?.playing ? '♪' : '' });
+}
+
+async function refresh({ preview = false, forceTrack = false } = {}) {
+  const [settings, [tab]] = await Promise.all([
+    loadSettings(),
+    chrome.tabs.query({ active: true, lastFocusedWindow: true }),
+  ]);
+  const domain = await shoppingDomain(tab?.url);
+  const autoplay = Boolean(settings.enabled && domain);
+  if (autoplay || preview) await openPlayer();
+
+  let state;
+  if (await hasPlayer()) {
+    const { checkpoint } = await chrome.storage.session.get('checkpoint');
+    state = await player(preview ? 'preview' : 'sync', { settings, autoplay, checkpoint, forceTrack });
+    if (!autoplay && !state.preview && state.checkpoint) {
+      await chrome.storage.session.set({ checkpoint: state.checkpoint });
+    }
+  }
+  await updateBadge(settings.showBadge, state);
+  return { settings, domain, state, stores: (await stores)?.size };
+}
+
+function refreshInBackground() {
+  void run(() => refresh()).catch(() => {});
+}
+
+chrome.tabs.onActivated.addListener(refreshInBackground);
+chrome.tabs.onUpdated.addListener((_, change, tab) => {
+  if (tab.active && (change.url || change.status === 'complete')) refreshInBackground();
+});
+chrome.tabs.onRemoved.addListener(refreshInBackground);
+chrome.windows.onFocusChanged.addListener((id) => {
+  if (id !== chrome.windows.WINDOW_ID_NONE) refreshInBackground();
+});
+chrome.runtime.onStartup.addListener(refreshInBackground);
+chrome.runtime.onInstalled.addListener(refreshInBackground);
+chrome.storage.onChanged.addListener((_, area) => {
+  if (area === 'sync') refreshInBackground();
+});
+
+chrome.runtime.onMessage.addListener((request, sender, respond) => {
+  if (sender.id !== chrome.runtime.id || request.target !== 'background') return;
+  if (request.action === 'playbackChanged' && sender.url === chrome.runtime.getURL(playerPage)) {
+    void run(async () => updateBadge((await loadSettings()).showBadge, request.state)).catch(() => {});
+    return;
+  }
+  if (sender.url !== chrome.runtime.getURL('popup.html')) return;
+  if (!['status', 'preview', 'select'].includes(request.action)) return;
+  if (request.action === 'select' && ![0, 1].includes(request.index)) return;
+  run(async () => {
+    if (request.action === 'select') {
+      const settings = await loadSettings();
+      await chrome.storage.sync.set({ musicSettings: { selectedTrack: request.index, randomMode: settings.random } });
+    }
+    return refresh({ preview: request.action === 'preview', forceTrack: request.action === 'select' });
+  })
+    .then(respond, () => respond({ error: 'player' }));
+  return true;
+});

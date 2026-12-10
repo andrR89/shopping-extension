@@ -1,0 +1,14 @@
+{
+  "updatedAt": "2026-12-10",
+  "total": 38447,
+  "counts": {
+    "ut1": 36963,
+    "shop-list": 1689,
+    "complemento": 45
+  },
+  "inputSha256": {
+    "ut1": "3e3f8e3d6c366e13b1a7b4e8d431442751488de93c345ee424183e57370cad70",
+    "shop-list": "8d2b860af6331d0afc10ebf739a2f900160681ed7ec1d447f15de7e726cc5d86",
+    "complemento": "b035eccf9371ae8ebcc7d39207af24f4b102bd6709d7fe522ad37a2a2af84160"
+  }
+}
